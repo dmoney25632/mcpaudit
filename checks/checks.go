@@ -83,6 +83,10 @@ type Report struct {
 	Counts   map[string]int        `json:"counts"`
 	Findings []Finding             `json:"findings"`
 	ToolCount int                  `json:"tool_count"`
+	// Suppressed is the number of findings dropped by policy (ignore rules or
+	// an "ignore" severity override). They do not appear in Findings and do not
+	// affect the grade.
+	Suppressed int `json:"suppressed"`
 }
 
 // Evaluate runs every check and grades the result.
@@ -91,6 +95,10 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 	for _, chk := range catalog {
 		findings = append(findings, chk(m, p)...)
 	}
+	// Apply policy overrides (per-check severity remaps and per-tool ignore
+	// rules) before grading, so both the grade and the guard's severity gate
+	// honor them.
+	findings, suppressed := applyPolicy(findings, p)
 	// Stable order: severity desc, then tool, then id.
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].sev != findings[j].sev {
@@ -123,9 +131,30 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 		Grade:     grade(score, worst),
 		Score:     score,
 		Counts:    counts,
-		Findings:  findings,
-		ToolCount: len(m.Tools),
+		Findings:   findings,
+		ToolCount:  len(m.Tools),
+		Suppressed: suppressed,
 	}
+}
+
+// applyPolicy filters and remaps findings per the policy's severity overrides
+// and per-tool ignore rules. It returns the surviving findings (with any
+// remapped severity reflected in both Severity and the internal rank) and the
+// count of findings suppressed.
+func applyPolicy(in []Finding, p policy.Policy) (out []Finding, suppressed int) {
+	for _, f := range in {
+		sev, drop := p.EffectiveSeverity(f.ID, f.Tool, f.Severity)
+		if drop {
+			suppressed++
+			continue
+		}
+		if sev != f.Severity {
+			f.Severity = sev
+			f.sev = ParseSeverity(sev)
+		}
+		out = append(out, f)
+	}
+	return out, suppressed
 }
 
 func grade(score int, worst Severity) string {

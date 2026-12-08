@@ -227,7 +227,12 @@ A policy is plain JSON (all fields optional):
   "denied_tool_verbs": ["transfer", "delete"],
   "allowed_tools": ["get_weather", "search"],
   "redact_patterns": ["(?i)bearer\\s+[a-z0-9._-]{16,}"],
-  "fail_closed": true
+  "fail_closed": true,
+  "severity_overrides": { "MCP-REV-002": "ignore" },
+  "tool_rules": [
+    { "tool": "fetch_url", "ignore": ["MCP-CAP-004"] },
+    { "tool": "admin_*", "severity_overrides": { "MCP-CAP-001": "critical" } }
+  ]
 }
 ```
 
@@ -236,6 +241,14 @@ A policy is plain JSON (all fields optional):
 - `allowed_tools` — if set, an allowlist; everything else is denied.
 - `redact_patterns` — regexes whose matches are stripped from tool results and logs. Sensible defaults are built in.
 - `fail_closed` — deny on any enforcement uncertainty (upstream error, unevaluable drift).
+- `severity_overrides` — remap a check ID to a different severity for the whole server, e.g. `{"MCP-CAP-004": "low"}`. The sentinels `"ignore"`, `"none"`, `"off"`, `"allow"`, `"suppress"` **drop** the finding — use them to accept a finding you have reviewed.
+- `tool_rules` — per-tool adjustments, applied on top of the global ones. Match a tool by exact name, a trailing-`*` prefix (`"admin_*"`), or `"*"` for all. Each rule can `ignore` specific check IDs or set per-tool `severity_overrides`. A tool rule wins over a global override.
+
+**Overrides change the grade and the guard's gate**, because they change a
+finding's effective severity before either is computed — so "allow `MCP-CAP-004`
+on `fetch_url`" both clears it from the scan grade and stops the guard hiding
+that tool. Suppressed findings are counted (`suppressed` in the JSON/text report)
+but do not appear in the findings list.
 
 ---
 
