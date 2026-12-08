@@ -1,4 +1,9 @@
-# mcpaudit
+# mcpaudit 🛡️
+
+[![ci](https://github.com/dmoney25632/mcpaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/dmoney25632/mcpaudit/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/dmoney25632/mcpaudit?sort=semver)](https://github.com/dmoney25632/mcpaudit/releases)
+[![license](https://img.shields.io/github/license/dmoney25632/mcpaudit)](LICENSE)
+[![go](https://img.shields.io/badge/go-1.21%2B-00ADD8)](go.mod)
 
 **Scan, guard, and verify [MCP](https://modelcontextprotocol.io) servers.**
 
@@ -19,7 +24,9 @@ those definitions. That's the gap mcpaudit closes.
 Plus a **web UI** (`mcpaudit serve`): paste an MCP URL and see, visually, every
 tool, what data it asks for, where that data can flow, and how safe it is.
 
-> ⚠️ **Authorized, defensive use only.** mcpaudit's scanner is read-only — it
+> ⚠️ **Authorized, defensive use only.**
+>
+> (jump to: [60-second tour](#60-second-tour) · [use cases](#who-its-for--use-cases) · [what it detects](#what-it-detects) · [guard](#guard-a-server-at-runtime) · [verify](#verify--detect-rug-pulls)) mcpaudit's scanner is read-only — it
 > lists a server's tools and inspects their definitions; it never calls a tool.
 > Grades are **heuristic risk signals, not a guarantee of safety.** Scan servers
 > you own or are permitted to assess.
@@ -43,6 +50,52 @@ go build -o mcpaudit ./cmd/mcpaudit
 ```
 
 No external dependencies — it's pure Go standard library.
+
+---
+
+## 60-second tour
+
+mcpaudit ships with a **deliberately-vulnerable demo server** so you can see it
+work immediately, with nothing to install or sign up for.
+
+```bash
+# terminal 1 — start the vulnerable demo MCP server
+mcpaudit demo
+#   → serving http://127.0.0.1:7999/mcp
+
+# terminal 2 — scan it
+mcpaudit scan http://127.0.0.1:7999/mcp
+#   → grade F, with poisoned descriptions, a sensitive-data param, a sink param, and more
+```
+
+Prefer the browser? Run the UI and scan the same demo URL:
+
+```bash
+mcpaudit serve --allow-private      # open http://127.0.0.1:8080, click the demo link
+```
+
+Want to see the **guard** block the bad stuff in real time?
+
+```bash
+mcpaudit guard --upstream http://127.0.0.1:7999/mcp --listen 127.0.0.1:8900
+# point an MCP host at http://127.0.0.1:8900/mcp — the dangerous tools are hidden,
+# secrets in results are [REDACTED], and injected instructions get flagged.
+```
+
+---
+
+## Who it's for / use cases
+
+- **You're wiring an MCP server into Claude Desktop, Cursor, or an agent** and want
+  to know what you're actually trusting → `mcpaudit scan <url>` (or the web UI).
+- **You run a platform/agent that mounts MCP servers** → put `mcpaudit guard` in
+  front of each one to enforce a policy and a pin org-wide.
+- **You maintain an allowlist of approved servers** → pin each with `mcpaudit attest`,
+  then run `mcpaudit diff`/`verify --recheck` in CI to catch a **rug-pull** the day it happens.
+- **You publish an MCP server** → `mcpaudit scan` your own tool descriptions before
+  release; a clean grade is a trust signal for your users.
+- **You're teaching or demoing MCP security** → `mcpaudit demo` gives you a safe,
+  self-contained vulnerable target.
 
 ---
 
@@ -197,6 +250,7 @@ policy/         declarative JSON enforcement rules
 guard/          the runtime enforcing MCP proxy
 report/         terminal rendering
 web/            embedded browser UI + /api/scan
+internal/demoserver/  the deliberately-vulnerable demo target (`mcpaudit demo`)
 ```
 
 Clean seams: `introspect` knows nothing about checks; `checks` knows nothing

@@ -5,6 +5,11 @@ const form = $("scan-form");
 const statusEl = $("status");
 const resultsEl = $("results");
 
+$("try-demo").addEventListener("click", () => {
+  $("url").value = "http://127.0.0.1:7999/mcp";
+  $("url").focus();
+});
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const url = $("url").value.trim();
@@ -14,7 +19,7 @@ form.addEventListener("submit", async (e) => {
   const auth = $("auth").value.trim();
   if (auth) headers["Authorization"] = auth;
 
-  setStatus("Scanning " + escapeHtml(url) + " …", false);
+  setStatus('<span class="spinner"></span> Scanning ' + escapeHtml(url) + " …", false);
   resultsEl.classList.add("hidden");
   $("go").disabled = true;
 
@@ -61,7 +66,13 @@ function render(data) {
         </div>
       </div>
     </div>
+    <p class="summary">${gradeSummary(r)}</p>
     <h3 class="section">Tools — what they want and where it can flow</h3>
+    <div class="legend">
+      <span><i class="dot sens"></i> wants sensitive data</span>
+      <span><i class="dot sink"></i> free-form sink (url / command / sql…)</span>
+      <span><i class="dot net"></i> can reach the network</span>
+    </div>
   `;
 
   for (const t of data.tools) {
@@ -116,6 +127,17 @@ function renderTool(t) {
 
 function pill(name, n) {
   return `<span class="pill"><b>${n || 0}</b> ${name}</span>`;
+}
+
+function gradeSummary(r) {
+  const msg = {
+    A: "No issues detected by the heuristics. Still verify before trusting it with sensitive data.",
+    B: "Mostly clean, but at least one high-severity issue caps the grade — review the findings below.",
+    C: "Several issues worth reviewing before you expose this server to an agent.",
+    D: "Significant issues, including high-severity ones. Treat with caution.",
+    F: "Serious issues detected. Do not connect this to an agent without fixing them.",
+  };
+  return (msg[r.grade] || "") + " Grades are heuristic risk signals, not a guarantee of safety.";
 }
 
 function escapeHtml(s) {

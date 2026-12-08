@@ -8,7 +8,13 @@
 </head>
 <body>
   <header>
-    <h1>mcp<span>audit</span></h1>
+    <div class="brand">
+      <svg class="shield" viewBox="0 0 24 24" width="40" height="40" aria-hidden="true">
+        <path d="M12 2l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5l8-3z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M8.5 12.2l2.3 2.3 4.7-4.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>mcp<span>audit</span></h1>
+    </div>
     <p class="tag">Paste an MCP server URL. See its tools, what data they ask for, where it can flow — and how safe it really is.</p>
   </header>
 
@@ -28,6 +34,12 @@
     </form>
 
     <p class="disclaimer">Read-only. mcpaudit lists the server's tools and inspects their definitions — it does not call any tool. Grades are heuristic risk signals, not a guarantee of safety.</p>
+
+    <div class="demohint">
+      New here? Start a demo target and scan it:
+      <code>mcpaudit demo</code> then run the UI with <code>mcpaudit serve --allow-private</code> and scan
+      <button type="button" id="try-demo" class="link">http://127.0.0.1:7999/mcp</button>
+    </div>
 
     <section id="status" class="hidden"></section>
     <section id="results" class="hidden"></section>

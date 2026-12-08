@@ -26,6 +26,7 @@ import (
 	"github.com/dmoney25632/mcpaudit/attest"
 	"github.com/dmoney25632/mcpaudit/checks"
 	"github.com/dmoney25632/mcpaudit/guard"
+	"github.com/dmoney25632/mcpaudit/internal/demoserver"
 	"github.com/dmoney25632/mcpaudit/introspect"
 	"github.com/dmoney25632/mcpaudit/policy"
 	"github.com/dmoney25632/mcpaudit/report"
@@ -33,7 +34,7 @@ import (
 )
 
 // version is overridable at build time: -ldflags "-X main.version=1.2.3".
-var version = "0.1.0"
+var version = "0.1.1"
 
 func main() {
 	log.SetFlags(0)
@@ -59,6 +60,8 @@ func main() {
 		err = cmdGuard(args)
 	case "serve":
 		err = cmdServe(args)
+	case "demo":
+		err = cmdDemo(args)
 	case "version", "-v", "--version":
 		fmt.Println("mcpaudit " + version)
 	case "help", "-h", "--help":
@@ -85,6 +88,7 @@ usage:
   mcpaudit keygen [--out key]
   mcpaudit guard  --upstream <endpoint> [--listen 127.0.0.1:8900] [--path /mcp] [--pin p.json] [--policy p.json] [--fail-closed] [connection flags]
   mcpaudit serve  [--addr 127.0.0.1:8080] [--allow-private]
+  mcpaudit demo   [--addr 127.0.0.1:7999] [--path /mcp]   (a deliberately-vulnerable server to scan)
   mcpaudit version
 
 connection flags (scan/diff/attest/guard): --transport, --header (repeatable), --insecure
@@ -362,6 +366,22 @@ func cmdServe(args []string) error {
 	}
 	srv := &http.Server{Addr: *addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Printf("mcpaudit web UI %s on http://%s  (allow_private=%v)\n", version, *addr, *allowPrivate)
+	return srv.ListenAndServe()
+}
+
+// --- demo (vulnerable sample server) ---
+
+func cmdDemo(args []string) error {
+	fs := flag.NewFlagSet("demo", flag.ExitOnError)
+	addr := fs.String("addr", "127.0.0.1:7999", "address to listen on")
+	path := fs.String("path", "/mcp", "MCP endpoint path")
+	_ = fs.Parse(args)
+	mux := http.NewServeMux()
+	mux.Handle(*path, demoserver.Handler())
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	fmt.Printf("mcpaudit DEMO (deliberately-vulnerable) MCP server on http://%s%s\n", *addr, *path)
+	fmt.Printf("scan it with:  mcpaudit scan http://%s%s\n", *addr, *path)
+	fmt.Printf("or in the UI:  mcpaudit serve --allow-private   then paste the URL above\n")
 	return srv.ListenAndServe()
 }
 

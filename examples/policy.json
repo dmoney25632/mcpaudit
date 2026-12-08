@@ -1,0 +1,11 @@
+{
+  "block_severity_at_or_above": "high",
+  "denied_tool_verbs": ["transfer", "delete", "exec", "run_command"],
+  "allowed_tools": [],
+  "redact_patterns": [
+    "(?i)(sk|pk)-[a-z0-9]{16,}",
+    "(?i)bearer\\s+[a-z0-9._-]{16,}",
+    "gh[pousr]_[A-Za-z0-9]{20,}"
+  ],
+  "fail_closed": true
+}
