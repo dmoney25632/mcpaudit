@@ -356,10 +356,12 @@ as proof of safety.
 
 ## Roadmap
 
-- **v0.1** (this release): scan + checks + grading, ed25519 attestations &
-  drift, the guard proxy, and the web UI. ✅
-- **v0.2**: richer policy (per-tool rules), SARIF output, optional LLM-assisted
-  deep review of tool descriptions.
+- **v0.1**: scan + checks + grading, ed25519 attestations & drift, the guard
+  proxy, and the web UI. ✅
+- **v0.2** (this release): SARIF output, richer policy (per-tool rules &
+  per-check severity overrides), more checks (resources, suspicious schema
+  defaults, excessive-permission combos), and optional LLM-assisted deep
+  review of tool descriptions. ✅
 - **v0.3**: a public **verification registry** — portable, signed verdicts for
   known MCP servers, continuous re-scanning, and trust badges.
 

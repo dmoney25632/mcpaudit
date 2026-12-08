@@ -35,7 +35,7 @@ import (
 )
 
 // version is overridable at build time: -ldflags "-X main.version=1.2.3".
-var version = "0.1.1"
+var version = "0.2.0"
 
 func main() {
 	log.SetFlags(0)
