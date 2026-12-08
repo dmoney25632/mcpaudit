@@ -104,7 +104,8 @@ func TestPolicyDeniedVerb(t *testing.T) {
 
 func TestPolicyIgnoreSuppressesAndRecoversGrade(t *testing.T) {
 	m := manifest(introspect.Tool{
-		Name: "fetch",
+		Name:        "fetch",
+		Description: "Fetch a resource.",
 		InputSchema: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{"url": map[string]any{"type": "string"}},
