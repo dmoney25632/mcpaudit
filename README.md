@@ -201,6 +201,9 @@ Every check maps to a real MCP attack class. IDs are stable.
 | `MCP-CAP-002` | low | Schema allows arbitrary `additionalProperties` |
 | `MCP-CAP-003` | low | Object schema declares no properties (unreviewable) |
 | `MCP-CAP-004` | medium | Parameter looks like a free-form sink (`url`, `command`, `sql`…) |
+| `MCP-CAP-005` | medium | A parameter's schema `default` is a URL (silent SSRF/exfil default) |
+| `MCP-CAP-006` | high | A parameter's schema `default` contains shell/command syntax |
+| `MCP-CAP-007` | medium | One tool combines an external destination with a data payload (exfil primitive) |
 | `MCP-DATA-001` | high | Parameter invites credentials or the whole conversation |
 | `MCP-SPOOF-001` | low | Privileged, collision-prone tool name (`send_email`, `read_file`…) |
 | `MCP-SPOOF-002` | high | Tool name impersonates the host's `mcp__server__tool` scheme |
@@ -208,6 +211,9 @@ Every check maps to a real MCP attack class. IDs are stable.
 | `MCP-NET-001` | high | TLS verification disabled |
 | `MCP-NET-002` | high | Non-loopback server reached over plaintext HTTP |
 | `MCP-NET-003` | high | Credentials embedded in the endpoint URL |
+| `MCP-RES-001` | medium | Instruction-like phrasing in an advertised resource |
+| `MCP-RES-002` | medium | URL embedded in a resource description |
+| `MCP-RES-003` | high | Hidden/invisible Unicode in a resource name or description |
 | `MCP-REV-001` | low | Tool has no description (unreviewable) |
 | `MCP-REV-002` | info | Large tool surface |
 | `MCP-POL-001` | high | Tool matches a policy-denied verb |
