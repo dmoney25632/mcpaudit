@@ -183,6 +183,26 @@ The UI shows a grade, the finding counts, and for **each tool** a data-flow line
 (`Agent → tool → network/external`), its input parameters as chips (sensitive
 params in red, free-form "sink" params in orange), and any findings attached to it.
 
+### SARIF output (GitHub code scanning / CI)
+
+`scan` can emit [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) so findings
+show up in GitHub's **Security → Code scanning** tab (and most CI dashboards):
+
+```bash
+mcpaudit scan https://host/mcp --sarif > mcpaudit.sarif
+```
+
+Each finding becomes a SARIF *result* and each check ID a *rule*
+(with a `security-severity` so GitHub buckets it correctly). Findings carry a
+logical location naming the offending tool. In a workflow:
+
+```yaml
+- run: mcpaudit scan "$MCP_URL" --sarif > mcpaudit.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: mcpaudit.sarif
+```
+
 ---
 
 ## What it detects
