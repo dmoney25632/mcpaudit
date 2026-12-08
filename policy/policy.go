@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Policy is the enforcement configuration.
@@ -33,6 +34,85 @@ type Policy struct {
 	// (upstream error, drift it cannot evaluate). When false it fails open and
 	// annotates instead.
 	FailClosed bool `json:"fail_closed"`
+
+	// SeverityOverrides remaps a check ID to a different severity for the whole
+	// server, e.g. {"MCP-CAP-004": "low"}. The special values "ignore", "none",
+	// "off", "allow" and "suppress" drop the finding entirely — use them to
+	// accept a finding you have reviewed. Overrides change the grade and the
+	// guard's severity gate, because they change the finding's effective
+	// severity before either is computed.
+	SeverityOverrides map[string]string `json:"severity_overrides,omitempty"`
+
+	// ToolRules are per-tool adjustments, applied on top of the global ones. A
+	// later matching rule wins over an earlier one, and a tool rule wins over a
+	// global override.
+	ToolRules []ToolRule `json:"tool_rules,omitempty"`
+}
+
+// ToolRule adjusts findings for the tools whose name matches Tool. Tool is an
+// exact tool name, a prefix with a trailing "*" (e.g. "admin_*"), or "*" for
+// every tool (including transport findings, which have no tool).
+type ToolRule struct {
+	Tool string `json:"tool"`
+	// Ignore lists check IDs to suppress on matching tools — "I reviewed
+	// MCP-CAP-004 on this tool and it is fine."
+	Ignore []string `json:"ignore,omitempty"`
+	// SeverityOverrides remaps a check ID to a different severity on matching
+	// tools. The same ignore sentinels ("ignore"/"none"/…) drop the finding.
+	SeverityOverrides map[string]string `json:"severity_overrides,omitempty"`
+}
+
+// MatchTool reports whether a tool name matches a ToolRule pattern. "*" matches
+// anything; a trailing "*" is a prefix match; otherwise the match is exact.
+func MatchTool(pattern, name string) bool {
+	switch {
+	case pattern == "*":
+		return true
+	case strings.HasSuffix(pattern, "*"):
+		return strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))
+	default:
+		return pattern == name
+	}
+}
+
+func isIgnoreValue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "ignore", "none", "off", "allow", "suppress":
+		return true
+	}
+	return false
+}
+
+// EffectiveSeverity resolves a finding's severity after policy overrides. It
+// returns the (possibly remapped) severity string, or drop=true when policy
+// suppresses the finding. orig is the check's built-in severity; id and tool
+// identify the finding. Global overrides apply first, then every matching tool
+// rule in order (the last one wins); any ignore sentinel at any stage drops it.
+func (p Policy) EffectiveSeverity(id, tool, orig string) (sev string, drop bool) {
+	sev = orig
+	if v, ok := p.SeverityOverrides[id]; ok {
+		if isIgnoreValue(v) {
+			return "", true
+		}
+		sev = v
+	}
+	for _, r := range p.ToolRules {
+		if !MatchTool(r.Tool, tool) {
+			continue
+		}
+		for _, ig := range r.Ignore {
+			if strings.EqualFold(strings.TrimSpace(ig), id) {
+				return "", true
+			}
+		}
+		if v, ok := r.SeverityOverrides[id]; ok {
+			if isIgnoreValue(v) {
+				return "", true
+			}
+			sev = v
+		}
+	}
+	return sev, false
 }
 
 // Default returns a sensible starting policy.

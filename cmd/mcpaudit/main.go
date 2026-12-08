@@ -81,7 +81,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `mcpaudit `+version+` — scan, guard, and verify MCP servers
 
 usage:
-  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--pin out.json]
+  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--sarif] [--pin out.json]
   mcpaudit diff   <endpoint> --pin pin.json [connection flags]
   mcpaudit attest <endpoint> --key key.priv [--out attestation.json] [connection flags]
   mcpaudit verify <attestation.json> [--pubkey HEX] [--recheck]
@@ -147,6 +147,7 @@ func cmdScan(args []string) error {
 	transport, headers, insecure := addConnFlags(fs)
 	polPath := fs.String("policy", "", "policy JSON file (optional)")
 	asJSON := fs.Bool("json", false, "emit JSON instead of text")
+	asSARIF := fs.Bool("sarif", false, "emit SARIF 2.1.0 (for GitHub code scanning / CI)")
 	pinOut := fs.String("pin", "", "write an unsigned attestation (pin) to this file")
 	_ = fs.Parse(args)
 	if fs.NArg() < 1 {
@@ -162,13 +163,20 @@ func cmdScan(args []string) error {
 	}
 	rep := checks.Evaluate(m, pol)
 
-	if *asJSON {
+	switch {
+	case *asSARIF:
+		b, err := report.SARIF(rep, version)
+		if err != nil {
+			return err
+		}
+		os.Stdout.Write(append(b, '\n'))
+	case *asJSON:
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(rep); err != nil {
 			return err
 		}
-	} else {
+	default:
 		fmt.Print(report.Text(rep))
 	}
 	if *pinOut != "" {

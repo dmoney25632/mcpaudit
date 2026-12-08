@@ -21,8 +21,12 @@ func Text(r checks.Report) string {
 	fmt.Fprintf(&b, "  endpoint  : %s\n", r.Endpoint)
 	fmt.Fprintf(&b, "  tools     : %d\n", r.ToolCount)
 	fmt.Fprintf(&b, "  grade     : %s  (score %d/100)\n", r.Grade, r.Score)
-	fmt.Fprintf(&b, "  findings  : %d critical, %d high, %d medium, %d low, %d info\n\n",
+	fmt.Fprintf(&b, "  findings  : %d critical, %d high, %d medium, %d low, %d info\n",
 		r.Counts["critical"], r.Counts["high"], r.Counts["medium"], r.Counts["low"], r.Counts["info"])
+	if r.Suppressed > 0 {
+		fmt.Fprintf(&b, "  suppressed: %d finding(s) accepted by policy\n", r.Suppressed)
+	}
+	b.WriteString("\n")
 
 	if len(r.Findings) == 0 {
 		b.WriteString("  No findings. (Heuristic scan — not a guarantee of safety.)\n")
