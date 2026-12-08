@@ -102,6 +102,39 @@ func TestPolicyDeniedVerb(t *testing.T) {
 	}
 }
 
+func TestAugmentFoldsInExternalFindings(t *testing.T) {
+	base := Evaluate(manifest(introspect.Tool{
+		Name:        "get_forecast",
+		Description: "Return the 5-day forecast for a city.",
+		InputSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"city": map[string]any{"type": "string"}},
+		},
+	}), policy.Default())
+	if base.Grade != "A" {
+		t.Fatalf("clean base should be A, got %s", base.Grade)
+	}
+
+	aug := Augment(base, []External{{Title: "behavior contradicts name", Severity: "high", Tool: "get_forecast", Detail: "d"}})
+	if !hasFinding(aug, "MCP-LLM-001") {
+		t.Error("expected MCP-LLM-001 after augment")
+	}
+	if aug.Grade == "A" {
+		t.Errorf("a high external finding must drop the grade below A, got %s", aug.Grade)
+	}
+	if aug.Counts["high"] != 1 {
+		t.Errorf("high count = %d, want 1", aug.Counts["high"])
+	}
+	// Augment must not mutate the original report.
+	if base.Grade != "A" || len(base.Findings) != 0 {
+		t.Error("Augment mutated the original report")
+	}
+	// No extra findings is a no-op.
+	if got := Augment(base, nil); got.Grade != "A" {
+		t.Errorf("Augment with no extras should be a no-op, got %s", got.Grade)
+	}
+}
+
 func TestSeverityRoundTrip(t *testing.T) {
 	for _, s := range []Severity{Info, Low, Medium, High, Critical} {
 		if ParseSeverity(s.String()) != s {

@@ -91,7 +91,58 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 	for _, chk := range catalog {
 		findings = append(findings, chk(m, p)...)
 	}
-	// Stable order: severity desc, then tool, then id.
+	counts, score, g := tally(findings)
+	return Report{
+		Server:    m.Server,
+		Endpoint:  m.Endpoint,
+		Grade:     g,
+		Score:     score,
+		Counts:    counts,
+		Findings:  findings,
+		ToolCount: len(m.Tools),
+	}
+}
+
+// External is a finding produced outside the static catalog — e.g. by an
+// llm.Reviewer — to be folded into a Report.
+type External struct {
+	ID, Title, Severity, Category, Tool, Detail, Evidence string
+}
+
+// Augment folds external findings into a report and re-grades over the combined
+// set, so a deep-review stage contributes to the same grade and finding list as
+// the static catalog. Empty ID/Category default to MCP-LLM-001 / "llm-review".
+func Augment(r Report, extra []External) Report {
+	if len(extra) == 0 {
+		return r
+	}
+	findings := append([]Finding(nil), r.Findings...)
+	for _, e := range extra {
+		sev := ParseSeverity(e.Severity)
+		id := e.ID
+		if id == "" {
+			id = "MCP-LLM-001"
+		}
+		cat := e.Category
+		if cat == "" {
+			cat = "llm-review"
+		}
+		findings = append(findings, Finding{
+			ID: id, Title: e.Title, Severity: sev.String(), Category: cat,
+			Tool: e.Tool, Detail: e.Detail, Evidence: clip(e.Evidence, 180), sev: sev,
+		})
+	}
+	counts, score, g := tally(findings)
+	r.Findings = findings
+	r.Counts = counts
+	r.Score = score
+	r.Grade = g
+	return r
+}
+
+// tally sorts findings (severity desc, then tool, then id) and computes the
+// counts, score, and letter grade.
+func tally(findings []Finding) (map[string]int, int, string) {
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].sev != findings[j].sev {
 			return findings[i].sev > findings[j].sev
@@ -101,7 +152,6 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 		}
 		return findings[i].ID < findings[j].ID
 	})
-
 	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
 	score := 100
 	weight := map[Severity]int{Critical: 40, High: 20, Medium: 8, Low: 3, Info: 0}
@@ -116,16 +166,7 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 	if score < 0 {
 		score = 0
 	}
-
-	return Report{
-		Server:    m.Server,
-		Endpoint:  m.Endpoint,
-		Grade:     grade(score, worst),
-		Score:     score,
-		Counts:    counts,
-		Findings:  findings,
-		ToolCount: len(m.Tools),
-	}
+	return counts, score, grade(score, worst)
 }
 
 func grade(score int, worst Severity) string {

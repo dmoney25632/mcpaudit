@@ -28,6 +28,7 @@ import (
 	"github.com/dmoney25632/mcpaudit/guard"
 	"github.com/dmoney25632/mcpaudit/internal/demoserver"
 	"github.com/dmoney25632/mcpaudit/introspect"
+	"github.com/dmoney25632/mcpaudit/llm"
 	"github.com/dmoney25632/mcpaudit/policy"
 	"github.com/dmoney25632/mcpaudit/report"
 	"github.com/dmoney25632/mcpaudit/web"
@@ -81,7 +82,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `mcpaudit `+version+` — scan, guard, and verify MCP servers
 
 usage:
-  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--pin out.json]
+  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--pin out.json] [--llm]
   mcpaudit diff   <endpoint> --pin pin.json [connection flags]
   mcpaudit attest <endpoint> --key key.priv [--out attestation.json] [connection flags]
   mcpaudit verify <attestation.json> [--pubkey HEX] [--recheck]
@@ -148,6 +149,9 @@ func cmdScan(args []string) error {
 	polPath := fs.String("policy", "", "policy JSON file (optional)")
 	asJSON := fs.Bool("json", false, "emit JSON instead of text")
 	pinOut := fs.String("pin", "", "write an unsigned attestation (pin) to this file")
+	useLLM := fs.Bool("llm", false, "also run an LLM deep review of tool descriptions (sends tool definitions to MCPAUDIT_LLM_ENDPOINT; key from MCPAUDIT_LLM_API_KEY)")
+	llmEndpoint := fs.String("llm-endpoint", "", "override the LLM chat-completions URL (default OpenAI; or set MCPAUDIT_LLM_ENDPOINT)")
+	llmModel := fs.String("llm-model", "", "override the LLM model (or set MCPAUDIT_LLM_MODEL)")
 	_ = fs.Parse(args)
 	if fs.NArg() < 1 {
 		return fmt.Errorf("scan needs an <endpoint>")
@@ -161,6 +165,16 @@ func cmdScan(args []string) error {
 		return err
 	}
 	rep := checks.Evaluate(m, pol)
+
+	if *useLLM {
+		extra, err := runLLMReview(m, *llmEndpoint, *llmModel)
+		if err != nil {
+			// The LLM stage is advisory: warn, but still emit the static report.
+			fmt.Fprintf(os.Stderr, "warning: LLM review skipped: %v\n", err)
+		} else {
+			rep = checks.Augment(rep, extra)
+		}
+	}
 
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -179,6 +193,36 @@ func cmdScan(args []string) error {
 		fmt.Fprintf(os.Stderr, "\npin written to %s (unsigned — use `attest` to sign)\n", *pinOut)
 	}
 	return nil
+}
+
+// runLLMReview runs the opt-in LLM deep review and maps its findings to the
+// checks.External shape the report folds in.
+func runLLMReview(m *introspect.Manifest, endpoint, model string) ([]checks.External, error) {
+	cfg := llm.FromEnv(llm.DefaultConfig())
+	if endpoint != "" {
+		cfg.Endpoint = endpoint
+	}
+	if model != "" {
+		cfg.Model = model
+	}
+	rv, err := llm.NewHTTPReviewer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout+5*time.Second)
+	defer cancel()
+	found, err := rv.Review(ctx, m.Tools)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]checks.External, 0, len(found))
+	for _, f := range found {
+		out = append(out, checks.External{
+			ID: "MCP-LLM-001", Title: f.Title, Severity: f.Severity,
+			Category: "llm-review", Tool: f.Tool, Detail: f.Detail, Evidence: f.Evidence,
+		})
+	}
+	return out, nil
 }
 
 // --- diff ---

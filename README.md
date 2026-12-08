@@ -183,6 +183,28 @@ The UI shows a grade, the finding counts, and for **each tool** a data-flow line
 (`Agent → tool → network/external`), its input parameters as chips (sensitive
 params in red, free-form "sink" params in orange), and any findings attached to it.
 
+### Optional LLM deep review
+
+The static catalog is fast and offline but can't reason about what a description
+*means*. Pass `--llm` to also have a language model read the tool definitions and
+flag semantic problems the regexes miss (scope creep, social-engineering
+phrasing, a description whose behavior contradicts its name). Its findings
+(`MCP-LLM-001`) are folded into the same report and grade.
+
+```bash
+export MCPAUDIT_LLM_API_KEY=sk-...        # key comes from the env, never a flag
+mcpaudit scan https://host/mcp --llm
+# OpenAI by default; point elsewhere with --llm-endpoint / --llm-model
+# or MCPAUDIT_LLM_ENDPOINT / MCPAUDIT_LLM_MODEL (any OpenAI-compatible API)
+```
+
+This is **strictly opt-in**: with no `--llm` flag mcpaudit makes no outbound LLM
+call and the binary has **no extra dependencies** — the reviewer is plain
+`net/http` behind an `llm.Reviewer` interface, so you can drop in your own
+backend without touching the core. Note that `--llm` **sends the server's tool
+definitions** to the configured endpoint; if the review can't run (no key, HTTP
+error), the static report is still printed and a warning goes to stderr.
+
 ---
 
 ## What it detects
@@ -211,6 +233,7 @@ Every check maps to a real MCP attack class. IDs are stable.
 | `MCP-REV-001` | low | Tool has no description (unreviewable) |
 | `MCP-REV-002` | info | Large tool surface |
 | `MCP-POL-001` | high | Tool matches a policy-denied verb |
+| `MCP-LLM-001` | varies | Semantic issue flagged by the optional `--llm` deep review |
 
 **Grading:** start at 100, subtract per finding (critical −40, high −20, medium
 −8, low −3). Any critical caps the grade at D; any high caps it at B.
