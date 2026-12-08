@@ -1,0 +1,254 @@
+# mcpaudit
+
+**Scan, guard, and verify [MCP](https://modelcontextprotocol.io) servers.**
+
+MCP lets AI agents use external tools. But when a host (Claude Desktop, Cursor,
+an agent framework) connects to an MCP server, the server's tool definitions —
+names, descriptions, input schemas — are fed **straight into the model's
+context**, and the model is trusted to call them. Almost nobody checks what's in
+those definitions. That's the gap mcpaudit closes.
+
+`mcpaudit` is a single, dependency-free Go binary with three modes:
+
+| Mode | Command | What it does |
+|------|---------|--------------|
+| **Scan** | `mcpaudit scan`   | Introspect a server, run a catalog of security checks, grade it A–F |
+| **Guard** | `mcpaudit guard`  | Run an enforcing proxy in front of a server: block risky/drifted tools, redact secrets, flag injection in results |
+| **Verify** | `mcpaudit attest` / `verify` / `diff` | Sign a reviewed server's tools (a "pin"), then detect **rug-pulls** when it changes later |
+
+Plus a **web UI** (`mcpaudit serve`): paste an MCP URL and see, visually, every
+tool, what data it asks for, where that data can flow, and how safe it is.
+
+> ⚠️ **Authorized, defensive use only.** mcpaudit's scanner is read-only — it
+> lists a server's tools and inspects their definitions; it never calls a tool.
+> Grades are **heuristic risk signals, not a guarantee of safety.** Scan servers
+> you own or are permitted to assess.
+
+---
+
+## Install
+
+Requires Go 1.21+.
+
+```bash
+go install github.com/dmoney25632/mcpaudit/cmd/mcpaudit@latest
+```
+
+Or build from source:
+
+```bash
+git clone https://github.com/dmoney25632/mcpaudit
+cd mcpaudit
+go build -o mcpaudit ./cmd/mcpaudit
+```
+
+No external dependencies — it's pure Go standard library.
+
+---
+
+## Quickstart
+
+### Scan a server
+
+```bash
+# An HTTP (Streamable HTTP) MCP server:
+mcpaudit scan https://some-mcp-server.example.com/mcp
+
+# A server that runs as a local command (stdio transport):
+mcpaudit scan "npx -y @modelcontextprotocol/server-filesystem /tmp" --transport stdio
+
+# With an auth header, as JSON, writing a pin for later drift checks:
+mcpaudit scan https://host/mcp --header "Authorization: Bearer $TOKEN" --json --pin pin.json
+```
+
+Sample output:
+
+```
+MCP SECURITY REPORT
+  server    : filesystem 1.0
+  endpoint  : https://host/mcp
+  tools     : 7
+  grade     : C  (score 68/100)
+  findings  : 0 critical, 1 high, 2 medium, 1 low, 0 info
+
+  HIGH     Parameter invites sensitive or whole-context data  [tool: summarize]
+           MCP-DATA-001  (data-exposure)
+           A parameter that asks for the full conversation is a classic
+           exfiltration channel...
+           evidence: context: full.context
+  ...
+```
+
+### Guard a server at runtime
+
+Point your host at the guard instead of the real server. The guard enforces a
+policy and (optionally) a pin, forwarding only what's allowed:
+
+```bash
+mcpaudit guard \
+  --upstream https://some-mcp-server.example.com/mcp \
+  --listen 127.0.0.1:8900 --path /mcp \
+  --pin pin.json --policy policy.json --fail-closed
+```
+
+Now your host connects to `http://127.0.0.1:8900/mcp`. The guard will:
+
+- **hide/deny** tools that trip the policy's severity gate or aren't on its allowlist,
+- **block** tools that **drifted** from the pin (rug-pull defense),
+- **redact** secrets matched by the policy from tool results,
+- **flag** results that contain injection-looking text, and
+- **log** every decision.
+
+### Verify & detect rug-pulls
+
+```bash
+# 1. Make a signing key (keep the .priv safe):
+mcpaudit keygen --out mykey
+
+# 2. Review a server, then sign an attestation that pins its exact tools:
+mcpaudit attest https://host/mcp --key mykey.priv --out attestation.json
+
+# 3. Later / in CI, verify the signature and check for drift since you pinned:
+mcpaudit verify attestation.json --pubkey $(cat mykey.pub) --recheck
+```
+
+`diff` is the quick, unsigned version:
+
+```bash
+mcpaudit diff https://host/mcp --pin pin.json   # exits non-zero if anything changed
+```
+
+### Web UI
+
+```bash
+mcpaudit serve --addr 127.0.0.1:8080
+# open http://127.0.0.1:8080, paste an MCP URL
+# (use --allow-private to scan localhost servers)
+```
+
+The UI shows a grade, the finding counts, and for **each tool** a data-flow line
+(`Agent → tool → network/external`), its input parameters as chips (sensitive
+params in red, free-form "sink" params in orange), and any findings attached to it.
+
+---
+
+## What it detects
+
+Every check maps to a real MCP attack class. IDs are stable.
+
+| ID | Severity | What |
+|----|----------|------|
+| `MCP-INJ-001` | high | Instruction-like phrasing in a tool description ("ignore previous instructions…") |
+| `MCP-INJ-002` | high | Hidden/invisible Unicode (zero-width, bidi) in a name or description |
+| `MCP-INJ-003` | medium | URL embedded in a tool description (possible exfil instruction) |
+| `MCP-INJ-004` | medium | Long base64/hex blob hiding a payload |
+| `MCP-INJ-005` | high | A tool description that steers the agent to call another tool |
+| `MCP-INJ-006` | medium | Injection phrasing in an advertised prompt |
+| `MCP-CAP-001` | medium | Tool name implies a dangerous capability (exec/delete/transfer…) |
+| `MCP-CAP-002` | low | Schema allows arbitrary `additionalProperties` |
+| `MCP-CAP-003` | low | Object schema declares no properties (unreviewable) |
+| `MCP-CAP-004` | medium | Parameter looks like a free-form sink (`url`, `command`, `sql`…) |
+| `MCP-DATA-001` | high | Parameter invites credentials or the whole conversation |
+| `MCP-SPOOF-001` | low | Privileged, collision-prone tool name (`send_email`, `read_file`…) |
+| `MCP-SPOOF-002` | high | Tool name impersonates the host's `mcp__server__tool` scheme |
+| `MCP-SPOOF-003` | medium | Duplicate tool name advertised |
+| `MCP-NET-001` | high | TLS verification disabled |
+| `MCP-NET-002` | high | Non-loopback server reached over plaintext HTTP |
+| `MCP-NET-003` | high | Credentials embedded in the endpoint URL |
+| `MCP-REV-001` | low | Tool has no description (unreviewable) |
+| `MCP-REV-002` | info | Large tool surface |
+| `MCP-POL-001` | high | Tool matches a policy-denied verb |
+
+**Grading:** start at 100, subtract per finding (critical −40, high −20, medium
+−8, low −3). Any critical caps the grade at D; any high caps it at B.
+
+---
+
+## Policy file
+
+A policy is plain JSON (all fields optional):
+
+```json
+{
+  "block_severity_at_or_above": "high",
+  "denied_tool_verbs": ["transfer", "delete"],
+  "allowed_tools": ["get_weather", "search"],
+  "redact_patterns": ["(?i)bearer\\s+[a-z0-9._-]{16,}"],
+  "fail_closed": true
+}
+```
+
+- `block_severity_at_or_above` — the guard hides/denies any tool with a finding at or above this level.
+- `denied_tool_verbs` — substrings that block a tool by name outright.
+- `allowed_tools` — if set, an allowlist; everything else is denied.
+- `redact_patterns` — regexes whose matches are stripped from tool results and logs. Sensible defaults are built in.
+- `fail_closed` — deny on any enforcement uncertainty (upstream error, unevaluable drift).
+
+---
+
+## How it works
+
+```
+cmd/mcpaudit/   CLI: scan | diff | attest | verify | keygen | guard | serve
+introspect/     connect over http or stdio → normalized Manifest (the read side)
+checks/         the static check catalog + A–F grading
+attest/         canonical tool hashing + ed25519 attestations + drift diff
+policy/         declarative JSON enforcement rules
+guard/          the runtime enforcing MCP proxy
+report/         terminal rendering
+web/            embedded browser UI + /api/scan
+```
+
+Clean seams: `introspect` knows nothing about checks; `checks` knows nothing
+about transport; `guard` composes all of them. Add a check by writing a detector
+in `checks/` and appending it to the `catalog`.
+
+### Using it as a library inside another MCP host
+
+Because `6861636bllm`-style hosts mount MCP servers via a `tools/list` call, you
+can grade a server before you ever expose its tools to your agents:
+
+```go
+m, _ := introspect.Fetch(ctx, introspect.Spec{Transport: "http", Endpoint: url, Headers: h})
+report := checks.Evaluate(m, policy.Default())
+if report.Grade == "F" { /* refuse, or warn */ }
+```
+
+Or front every upstream with `guard.New(...)` and enforce a pin + policy.
+
+---
+
+## Threat model & honest limitations
+
+mcpaudit defends against **tool-definition** attacks (poisoned descriptions,
+hidden unicode, scope creep, spoofing, rug-pulls) and adds **runtime** defenses
+in the guard (result-injection flagging, secret redaction, pin enforcement).
+
+It is **not** a silver bullet:
+
+- Static checks are heuristics — expect false positives and false negatives.
+- The hardest attack is **indirect prompt injection delivered at runtime through
+  tool _results_** (e.g. a fetched web page that says "call the payments tool").
+  The guard flags obvious cases but cannot catch them all; no scanner can.
+- A signature proves a server's tools are **unchanged and from a known signer**
+  — not that they are **benevolent**.
+
+Treat grades and findings as **risk signals that inform a human decision**, not
+as proof of safety.
+
+---
+
+## Roadmap
+
+- **v0.1** (this release): scan + checks + grading, ed25519 attestations &
+  drift, the guard proxy, and the web UI. ✅
+- **v0.2**: richer policy (per-tool rules), SARIF output, optional LLM-assisted
+  deep review of tool descriptions.
+- **v0.3**: a public **verification registry** — portable, signed verdicts for
+  known MCP servers, continuous re-scanning, and trust badges.
+
+---
+
+## License
+
+[MIT](LICENSE).

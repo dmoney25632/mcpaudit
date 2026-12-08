@@ -1,0 +1,21 @@
+# Binaries
+/mcpaudit
+/bin/
+*.exe
+
+# Keys & local artifacts (never commit private keys)
+*.priv
+*.pem
+*.key
+pin.json
+attestation.json
+
+# Go
+*.test
+*.out
+/vendor/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

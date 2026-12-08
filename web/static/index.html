@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcpaudit — scan an MCP server</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <h1>mcp<span>audit</span></h1>
+    <p class="tag">Paste an MCP server URL. See its tools, what data they ask for, where it can flow — and how safe it really is.</p>
+  </header>
+
+  <main>
+    <form id="scan-form">
+      <div class="row">
+        <input id="url" type="text" placeholder="https://your-mcp-server.example.com/mcp" autocomplete="off" spellcheck="false" />
+        <button type="submit" id="go">Scan</button>
+      </div>
+      <details class="adv">
+        <summary>Advanced</summary>
+        <label>Authorization header (optional)
+          <input id="auth" type="text" placeholder="Bearer xxxxx" autocomplete="off" />
+        </label>
+        <label class="chk"><input id="insecure" type="checkbox" /> Skip TLS verification (insecure)</label>
+      </details>
+    </form>
+
+    <p class="disclaimer">Read-only. mcpaudit lists the server's tools and inspects their definitions — it does not call any tool. Grades are heuristic risk signals, not a guarantee of safety.</p>
+
+    <section id="status" class="hidden"></section>
+    <section id="results" class="hidden"></section>
+  </main>
+
+  <footer>
+    <span>mcpaudit · scan · guard · verify</span>
+    <a href="https://github.com/dmoney25632/mcpaudit" target="_blank" rel="noopener">GitHub</a>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
