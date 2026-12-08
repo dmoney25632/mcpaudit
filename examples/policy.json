@@ -7,5 +7,20 @@
     "(?i)bearer\\s+[a-z0-9._-]{16,}",
     "gh[pousr]_[A-Za-z0-9]{20,}"
   ],
-  "fail_closed": true
+  "fail_closed": true,
+  "severity_overrides": {
+    "MCP-REV-002": "ignore"
+  },
+  "tool_rules": [
+    {
+      "tool": "fetch_url",
+      "ignore": ["MCP-CAP-004"]
+    },
+    {
+      "tool": "admin_*",
+      "severity_overrides": {
+        "MCP-CAP-001": "critical"
+      }
+    }
+  ]
 }

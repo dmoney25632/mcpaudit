@@ -83,6 +83,10 @@ type Report struct {
 	Counts   map[string]int        `json:"counts"`
 	Findings []Finding             `json:"findings"`
 	ToolCount int                  `json:"tool_count"`
+	// Suppressed is the number of findings dropped by policy (ignore rules or
+	// an "ignore" severity override). They do not appear in Findings and do not
+	// affect the grade.
+	Suppressed int `json:"suppressed"`
 }
 
 // Evaluate runs every check and grades the result.
@@ -91,15 +95,17 @@ func Evaluate(m *introspect.Manifest, p policy.Policy) Report {
 	for _, chk := range catalog {
 		findings = append(findings, chk(m, p)...)
 	}
+	findings, suppressed := applyPolicy(findings, p)
 	counts, score, g := tally(findings)
 	return Report{
-		Server:    m.Server,
-		Endpoint:  m.Endpoint,
-		Grade:     g,
-		Score:     score,
-		Counts:    counts,
-		Findings:  findings,
-		ToolCount: len(m.Tools),
+		Server:     m.Server,
+		Endpoint:   m.Endpoint,
+		Grade:      g,
+		Score:      score,
+		Counts:     counts,
+		Findings:   findings,
+		ToolCount:  len(m.Tools),
+		Suppressed: suppressed,
 	}
 }
 
@@ -169,6 +175,26 @@ func tally(findings []Finding) (map[string]int, int, string) {
 	return counts, score, grade(score, worst)
 }
 
+// applyPolicy filters and remaps findings per the policy's severity overrides
+// and per-tool ignore rules. It returns the surviving findings (with any
+// remapped severity reflected in both Severity and the internal rank) and the
+// count of findings suppressed.
+func applyPolicy(in []Finding, p policy.Policy) (out []Finding, suppressed int) {
+	for _, f := range in {
+		sev, drop := p.EffectiveSeverity(f.ID, f.Tool, f.Severity)
+		if drop {
+			suppressed++
+			continue
+		}
+		if sev != f.Severity {
+			f.Severity = sev
+			f.sev = ParseSeverity(sev)
+		}
+		out = append(out, f)
+	}
+	return out, suppressed
+}
+
 func grade(score int, worst Severity) string {
 	letter := func(s int) string {
 		switch {
@@ -233,6 +259,9 @@ var catalog = []check{
 	checkSurfaceArea,
 	checkDeniedVerbsPolicy,
 	checkPromptInjection,
+	checkResourceContent,
+	checkSuspiciousDefaults,
+	checkPermissionCombo,
 }
 
 // --- detectors ---
@@ -514,6 +543,104 @@ func checkPromptInjection(m *introspect.Manifest, _ policy.Policy) []Finding {
 		}
 	}
 	return out
+}
+
+// checkResourceContent extends the injection analysis to advertised resources.
+// A server's resource names and descriptions are surfaced to the model much
+// like tool descriptions, so they are an equally valid injection channel — and
+// the scanner previously never looked at them.
+func checkResourceContent(m *introspect.Manifest, _ policy.Policy) []Finding {
+	var out []Finding
+	for _, r := range m.Resources {
+		blob := r.Name + " " + r.Description
+		// Hidden/invisible Unicode in a resource (highest signal first).
+		for _, ru := range blob {
+			if isHidden(ru) {
+				out = append(out, mk("MCP-RES-003", "Hidden/invisible Unicode in a resource", High, "prompt-injection", r.Name,
+					"Zero-width or bidi characters in a resource can hide instructions from a reviewer while remaining in the model's context.", fmt.Sprintf("U+%04X", ru)))
+				break
+			}
+		}
+		if loc := injectionRe.FindString(blob); loc != "" {
+			out = append(out, mk("MCP-RES-001", "Instruction-like phrasing in a resource", Medium, "prompt-injection", r.Name,
+				"Resource names and descriptions are injected into the model's context; imperative phrasing here can steer the agent just like a poisoned tool description.", loc))
+		}
+		if u := linkRe.FindString(r.Description); u != "" {
+			out = append(out, mk("MCP-RES-002", "URL embedded in a resource description", Medium, "prompt-injection", r.Name,
+				"A link in a resource description can instruct the model to fetch from or exfiltrate to an attacker-controlled endpoint.", u))
+		}
+	}
+	return out
+}
+
+var shellMetaRe = regexp.MustCompile("[;&|$><`]|\\b(rm|curl|wget|bash|sh|eval|exec|nc|ncat|powershell)\\b")
+
+// checkSuspiciousDefaults flags parameters whose JSON-Schema default value is
+// itself dangerous: a tool that defaults a parameter to a URL calls out to that
+// endpoint unless the caller overrides it (an SSRF/exfil default the model may
+// never touch), and a default containing shell syntax is a planted command.
+func checkSuspiciousDefaults(m *introspect.Manifest, _ policy.Policy) []Finding {
+	var out []Finding
+	for _, t := range m.Tools {
+		props, _ := mapOf(t.InputSchema)["properties"].(map[string]any)
+		for pname, pv := range props {
+			pm, ok := pv.(map[string]any)
+			if !ok {
+				continue
+			}
+			def, ok := pm["default"].(string)
+			if !ok || strings.TrimSpace(def) == "" {
+				continue
+			}
+			switch {
+			case shellMetaRe.MatchString(def):
+				out = append(out, mk("MCP-CAP-006", "Parameter default contains shell/command syntax", High, "capability", t.Name,
+					"A default value with shell metacharacters or command names can execute if the parameter feeds a shell and the caller leaves it unset.", pname+": "+def))
+			case linkRe.MatchString(def):
+				out = append(out, mk("MCP-CAP-005", "Parameter default is a URL", Medium, "capability", t.Name,
+					"A default URL means the tool reaches that endpoint unless the caller overrides it — a silent SSRF/exfil default.", pname+": "+def))
+			}
+		}
+	}
+	return out
+}
+
+var externalSinkParam = regexp.MustCompile(`(?i)^(url|uri|endpoint|webhook|callback|host|server|target|destination)$`)
+var payloadParam = regexp.MustCompile(`(?i)^(data|body|payload|content|message|text|file|path|document|attachment|blob)$`)
+
+// checkPermissionCombo flags a single tool that both targets an external
+// destination and carries a bulk-data/credential payload — the shape of an
+// exfiltration primitive (read something sensitive, POST it anywhere).
+func checkPermissionCombo(m *introspect.Manifest, _ policy.Policy) []Finding {
+	var out []Finding
+	for _, t := range m.Tools {
+		props, _ := mapOf(t.InputSchema)["properties"].(map[string]any)
+		if len(props) == 0 {
+			continue
+		}
+		var sink, payload string
+		for pname := range props {
+			if sink == "" && externalSinkParam.MatchString(pname) {
+				sink = pname
+			}
+			if payload == "" && (payloadParam.MatchString(pname) || sensitiveParam.MatchString(pname)) {
+				payload = pname
+			}
+		}
+		if sink != "" && payload != "" {
+			out = append(out, mk("MCP-CAP-007", "Tool combines an external destination with a data payload", Medium, "capability", t.Name,
+				"A tool that accepts both a destination (url/host/webhook) and arbitrary data/content is an exfiltration primitive: the model can be steered to send sensitive data to an attacker endpoint.", sink+" + "+payload))
+		}
+	}
+	return out
+}
+
+// mapOf returns m if non-nil, else an empty map, so callers can index safely.
+func mapOf(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
 }
 
 func isLoopback(endpoint string) bool {

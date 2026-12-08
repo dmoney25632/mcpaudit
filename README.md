@@ -183,6 +183,26 @@ The UI shows a grade, the finding counts, and for **each tool** a data-flow line
 (`Agent → tool → network/external`), its input parameters as chips (sensitive
 params in red, free-form "sink" params in orange), and any findings attached to it.
 
+### SARIF output (GitHub code scanning / CI)
+
+`scan` can emit [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) so findings
+show up in GitHub's **Security → Code scanning** tab (and most CI dashboards):
+
+```bash
+mcpaudit scan https://host/mcp --sarif > mcpaudit.sarif
+```
+
+Each finding becomes a SARIF *result* and each check ID a *rule*
+(with a `security-severity` so GitHub buckets it correctly). Findings carry a
+logical location naming the offending tool. In a workflow:
+
+```yaml
+- run: mcpaudit scan "$MCP_URL" --sarif > mcpaudit.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: mcpaudit.sarif
+```
+
 ### Optional LLM deep review
 
 The static catalog is fast and offline but can't reason about what a description
@@ -223,6 +243,9 @@ Every check maps to a real MCP attack class. IDs are stable.
 | `MCP-CAP-002` | low | Schema allows arbitrary `additionalProperties` |
 | `MCP-CAP-003` | low | Object schema declares no properties (unreviewable) |
 | `MCP-CAP-004` | medium | Parameter looks like a free-form sink (`url`, `command`, `sql`…) |
+| `MCP-CAP-005` | medium | A parameter's schema `default` is a URL (silent SSRF/exfil default) |
+| `MCP-CAP-006` | high | A parameter's schema `default` contains shell/command syntax |
+| `MCP-CAP-007` | medium | One tool combines an external destination with a data payload (exfil primitive) |
 | `MCP-DATA-001` | high | Parameter invites credentials or the whole conversation |
 | `MCP-SPOOF-001` | low | Privileged, collision-prone tool name (`send_email`, `read_file`…) |
 | `MCP-SPOOF-002` | high | Tool name impersonates the host's `mcp__server__tool` scheme |
@@ -230,6 +253,9 @@ Every check maps to a real MCP attack class. IDs are stable.
 | `MCP-NET-001` | high | TLS verification disabled |
 | `MCP-NET-002` | high | Non-loopback server reached over plaintext HTTP |
 | `MCP-NET-003` | high | Credentials embedded in the endpoint URL |
+| `MCP-RES-001` | medium | Instruction-like phrasing in an advertised resource |
+| `MCP-RES-002` | medium | URL embedded in a resource description |
+| `MCP-RES-003` | high | Hidden/invisible Unicode in a resource name or description |
 | `MCP-REV-001` | low | Tool has no description (unreviewable) |
 | `MCP-REV-002` | info | Large tool surface |
 | `MCP-POL-001` | high | Tool matches a policy-denied verb |
@@ -250,7 +276,12 @@ A policy is plain JSON (all fields optional):
   "denied_tool_verbs": ["transfer", "delete"],
   "allowed_tools": ["get_weather", "search"],
   "redact_patterns": ["(?i)bearer\\s+[a-z0-9._-]{16,}"],
-  "fail_closed": true
+  "fail_closed": true,
+  "severity_overrides": { "MCP-REV-002": "ignore" },
+  "tool_rules": [
+    { "tool": "fetch_url", "ignore": ["MCP-CAP-004"] },
+    { "tool": "admin_*", "severity_overrides": { "MCP-CAP-001": "critical" } }
+  ]
 }
 ```
 
@@ -259,6 +290,14 @@ A policy is plain JSON (all fields optional):
 - `allowed_tools` — if set, an allowlist; everything else is denied.
 - `redact_patterns` — regexes whose matches are stripped from tool results and logs. Sensible defaults are built in.
 - `fail_closed` — deny on any enforcement uncertainty (upstream error, unevaluable drift).
+- `severity_overrides` — remap a check ID to a different severity for the whole server, e.g. `{"MCP-CAP-004": "low"}`. The sentinels `"ignore"`, `"none"`, `"off"`, `"allow"`, `"suppress"` **drop** the finding — use them to accept a finding you have reviewed.
+- `tool_rules` — per-tool adjustments, applied on top of the global ones. Match a tool by exact name, a trailing-`*` prefix (`"admin_*"`), or `"*"` for all. Each rule can `ignore` specific check IDs or set per-tool `severity_overrides`. A tool rule wins over a global override.
+
+**Overrides change the grade and the guard's gate**, because they change a
+finding's effective severity before either is computed — so "allow `MCP-CAP-004`
+on `fetch_url`" both clears it from the scan grade and stops the guard hiding
+that tool. Suppressed findings are counted (`suppressed` in the JSON/text report)
+but do not appear in the findings list.
 
 ---
 

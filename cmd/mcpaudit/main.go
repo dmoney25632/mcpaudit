@@ -82,7 +82,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `mcpaudit `+version+` — scan, guard, and verify MCP servers
 
 usage:
-  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--pin out.json] [--llm]
+  mcpaudit scan   <endpoint> [--transport http|stdio] [--header 'K: V'] [--insecure] [--policy p.json] [--json] [--sarif] [--pin out.json] [--llm]
   mcpaudit diff   <endpoint> --pin pin.json [connection flags]
   mcpaudit attest <endpoint> --key key.priv [--out attestation.json] [connection flags]
   mcpaudit verify <attestation.json> [--pubkey HEX] [--recheck]
@@ -148,6 +148,7 @@ func cmdScan(args []string) error {
 	transport, headers, insecure := addConnFlags(fs)
 	polPath := fs.String("policy", "", "policy JSON file (optional)")
 	asJSON := fs.Bool("json", false, "emit JSON instead of text")
+	asSARIF := fs.Bool("sarif", false, "emit SARIF 2.1.0 (for GitHub code scanning / CI)")
 	pinOut := fs.String("pin", "", "write an unsigned attestation (pin) to this file")
 	useLLM := fs.Bool("llm", false, "also run an LLM deep review of tool descriptions (sends tool definitions to MCPAUDIT_LLM_ENDPOINT; key from MCPAUDIT_LLM_API_KEY)")
 	llmEndpoint := fs.String("llm-endpoint", "", "override the LLM chat-completions URL (default OpenAI; or set MCPAUDIT_LLM_ENDPOINT)")
@@ -176,13 +177,20 @@ func cmdScan(args []string) error {
 		}
 	}
 
-	if *asJSON {
+	switch {
+	case *asSARIF:
+		b, err := report.SARIF(rep, version)
+		if err != nil {
+			return err
+		}
+		os.Stdout.Write(append(b, '\n'))
+	case *asJSON:
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(rep); err != nil {
 			return err
 		}
-	} else {
+	default:
 		fmt.Print(report.Text(rep))
 	}
 	if *pinOut != "" {
